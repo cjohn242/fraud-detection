@@ -38,7 +38,9 @@ def summarize_results(scored: pd.DataFrame, chargebacks: pd.DataFrame) -> pd.Dat
         .sort_values("risk_label")
     )
 
-    known_fraud = scored.merge(chargebacks[["transaction_id"]], on="transaction_id", how="left", indicator=True)
+    # A transaction can have more than one chargeback record; count it once.
+    chargeback_ids = chargebacks[["transaction_id"]].drop_duplicates()
+    known_fraud = scored.merge(chargeback_ids, on="transaction_id", how="left", indicator=True)
     known_fraud["is_chargeback"] = (known_fraud["_merge"] == "both").astype(int)
 
     fraud_by_label = (
@@ -56,6 +58,15 @@ def summarize_results(scored: pd.DataFrame, chargebacks: pd.DataFrame) -> pd.Dat
 def main() -> None:
     accounts, transactions, chargebacks = load_inputs()
     scored = score_transactions(transactions, accounts)
+
+    unknown = scored[scored["is_unknown_account"] == 1]
+    if not unknown.empty:
+        print(
+            f"\nWARNING: {len(unknown)} transaction(s) have an account_id not found in the "
+            "accounts file. Their account history (such as prior chargebacks) is missing, "
+            "so their risk may be understated.\n"
+        )
+        print(unknown[["transaction_id", "account_id", "amount_usd", "risk_score"]].to_string(index=False))
 
     print("\nTop 10 scored transactions\n")
     print(
