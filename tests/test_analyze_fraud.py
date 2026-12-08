@@ -72,3 +72,36 @@ def test_fraud_outcome_column_does_not_affect_scores():
     flipped_scores = score_transactions(flipped, accounts)["risk_score"]
 
     assert original_scores.tolist() == flipped_scores.tolist()
+
+
+# --- Fraud-loss dollars ------------------------------------------------------
+
+def test_fraud_loss_dollars_by_risk_label():
+    transactions, chargebacks, scored = load_and_score()
+    summary = summarize_results(scored, chargebacks).set_index("risk_label")
+
+    assert summary.loc["high", "fraud_loss_usd"] == pytest.approx(4234.98)
+    assert summary.loc["medium", "fraud_loss_usd"] == pytest.approx(620.00)
+    assert summary.loc["low", "fraud_loss_usd"] == 0
+    assert summary["share_of_fraud_loss"].sum() == pytest.approx(1.0)
+    assert summary.loc["high", "share_of_fraud_loss"] == pytest.approx(4234.98 / 4854.98)
+
+
+def test_fraud_loss_balances_to_chargeback_file():
+    transactions, chargebacks, scored = load_and_score()
+    summary = summarize_results(scored, chargebacks)
+    assert summary["fraud_loss_usd"].sum() == pytest.approx(chargebacks["loss_amount_usd"].sum())
+
+
+def test_duplicate_chargeback_rows_do_not_double_count_loss():
+    transactions, chargebacks, scored = load_and_score()
+    duplicated = pd.concat([chargebacks, chargebacks.iloc[[0]]])
+    summary = summarize_results(scored, duplicated)
+    assert summary["fraud_loss_usd"].sum() == pytest.approx(chargebacks["loss_amount_usd"].sum())
+
+
+def test_report_prints_total_fraud_loss(capsys):
+    analyze_fraud.main()
+    output = capsys.readouterr().out
+    assert "fraud_loss_usd" in output
+    assert "Total fraud loss: $4,854.98" in output
