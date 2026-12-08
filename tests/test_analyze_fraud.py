@@ -105,3 +105,46 @@ def test_report_prints_total_fraud_loss(capsys):
     output = capsys.readouterr().out
     assert "fraud_loss_usd" in output
     assert "Total fraud loss: $4,854.98" in output
+
+
+# --- Group order and unmatched chargebacks -----------------------------------
+
+def test_summary_lists_groups_high_medium_low():
+    transactions, chargebacks, scored = load_and_score()
+    summary = summarize_results(scored, chargebacks)
+    assert summary["risk_label"].tolist() == ["high", "medium", "low"]
+
+
+def test_summary_order_holds_when_a_group_is_empty():
+    transactions, chargebacks, scored = load_and_score()
+    no_medium = scored[scored["risk_label"] != "medium"]
+    summary = summarize_results(no_medium, chargebacks)
+    assert summary["risk_label"].tolist() == ["high", "low"]
+
+
+def test_report_warns_about_chargebacks_with_no_matching_transaction(monkeypatch, capsys):
+    accounts, transactions, chargebacks = load_inputs()
+    orphan = pd.DataFrame(
+        {
+            "transaction_id": [77777],
+            "chargeback_date": ["2026-03-20"],
+            "chargeback_reason": ["fraud_claim"],
+            "loss_amount_usd": [500.0],
+        }
+    )
+    chargebacks = pd.concat([chargebacks, orphan], ignore_index=True)
+    monkeypatch.setattr(
+        analyze_fraud, "load_inputs", lambda: (accounts, transactions, chargebacks)
+    )
+
+    analyze_fraud.main()
+
+    output = capsys.readouterr().out
+    assert "chargeback(s) do not match any transaction" in output
+    assert "77777" in output
+    assert "$500.00" in output
+
+
+def test_report_has_no_chargeback_warning_on_clean_data(capsys):
+    analyze_fraud.main()
+    assert "do not match any transaction" not in capsys.readouterr().out

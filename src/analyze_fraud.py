@@ -9,6 +9,7 @@ from risk_rules import label_risk, score_transaction
 
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+RISK_LABEL_ORDER = ["high", "medium", "low"]
 
 
 def load_inputs() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
@@ -35,7 +36,6 @@ def summarize_results(scored: pd.DataFrame, chargebacks: pd.DataFrame) -> pd.Dat
             total_amount_usd=("amount_usd", "sum"),
             avg_amount_usd=("amount_usd", "mean"),
         )
-        .sort_values("risk_label")
     )
 
     # A transaction can have more than one chargeback record; count it once,
@@ -60,6 +60,13 @@ def summarize_results(scored: pd.DataFrame, chargebacks: pd.DataFrame) -> pd.Dat
 
     total_loss = summary["fraud_loss_usd"].sum()
     summary["share_of_fraud_loss"] = summary["fraud_loss_usd"] / total_loss if total_loss else 0.0
+
+    # Show the riskiest group first: high, medium, low.
+    summary["risk_label"] = pd.Categorical(
+        summary["risk_label"], categories=RISK_LABEL_ORDER, ordered=True
+    )
+    summary = summary.sort_values("risk_label").reset_index(drop=True)
+    summary["risk_label"] = summary["risk_label"].astype(str)
     return summary
 
 
@@ -75,6 +82,15 @@ def main() -> None:
             "so their risk may be understated.\n"
         )
         print(unknown[["transaction_id", "account_id", "amount_usd", "risk_score"]].to_string(index=False))
+
+    unmatched = chargebacks[~chargebacks["transaction_id"].isin(scored["transaction_id"])]
+    if not unmatched.empty:
+        print(
+            f"\nWARNING: {len(unmatched)} chargeback(s) do not match any transaction in the "
+            "transactions file. Their losses "
+            f"(${unmatched['loss_amount_usd'].sum():,.2f}) are NOT included in the totals below.\n"
+        )
+        print(unmatched[["transaction_id", "chargeback_date", "loss_amount_usd"]].to_string(index=False))
 
     print("\nTop 10 scored transactions\n")
     print(
